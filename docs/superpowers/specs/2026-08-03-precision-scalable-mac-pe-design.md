@@ -38,7 +38,6 @@ sub-projects, each with its own spec, plan, and definition of done.
 
 Deferred to future work, cited as extensions in the paper, **not** implemented:
 
-- Fault-tolerant PEs and bypass controller
 - Approximate multiplier modes
 - Activation/weight compression engine
 - SPI, AXI-Lite, Wishbone interfaces (UART only)
@@ -47,6 +46,27 @@ Deferred to future work, cited as extensions in the paper, **not** implemented:
 
 Hooks are left in the RTL where deferred features would attach (§5.6), so the
 paper's future-work claims are backed by visible structure rather than assertion.
+
+### 1.4 Conditional scope: concurrent error detection
+
+Prior work in `GokulR2003/zero-dsp-ced-fpga` implements modulo-9 residue
+checking for pipelined FIR and MAC circuits on Cyclone IV E. That approach is
+directly applicable here, and residue checking is cheap in area.
+
+It is **not** on this sub-project's critical path, because residue checking a
+*precision-scalable* MAC is materially harder than checking a fixed-width one —
+the residue relationship differs per mode, and the W4A4 case checks four
+independent products rather than one. That difficulty is also what would make it
+publishable rather than derivative.
+
+**Decision point: end of week 8.** If M2 completes on schedule, concurrent error
+detection is added as a second contribution. If not, it stays future work. The
+decision is scheduled rather than left open, so it cannot quietly consume
+contingency.
+
+The prior repository is a **reference to study, not a foundation to build on** —
+it is heavily AI-assisted work whose residue checker must be re-derived and
+understood before reuse. Any reuse is cited explicitly in the paper.
 
 ---
 
@@ -537,6 +557,7 @@ D:\ASIC\
 │   ├── array/         (sub-project 2)
 │   └── common/        defines.vh
 ├── golden/            mac_model.py
+├── quantize/          precision_sweep.py  layer_sensitivity.py
 ├── tb/cocotb/         test_*.py  Makefile
 ├── syn/
 │   ├── quartus/
@@ -568,9 +589,18 @@ D:\ASIC\
 | M7 ASIC | 26–30 | OpenLane SKY130 RTL-to-GDSII, DRC/LVS clean, PPA |
 | M8 Paper + docs | 28–35 | Manuscript, submission, documentation |
 
-Literature survey runs weeks 1–6 **in parallel**, not as a blocking phase.
-Reading is low-focus work suited to evenings; serializing it wastes the best
-weeks.
+### 8.1 Parallel tracks
+
+Two workstreams run alongside the RTL milestones rather than blocking them:
+
+**Literature survey, weeks 1–6.** Reading is low-focus work suited to evenings;
+serializing it as a phase wastes the best weeks.
+
+**Quantization and precision sweep (§9.4), weeks 3–10.** This is Python and ML
+work, not RTL, so it does not compete with M1–M2 for the same kind of attention —
+and switching between the two is a genuine productivity benefit when one is
+blocked. It must complete before M5, because the per-layer sensitivity data *is*
+the adaptive controller's policy.
 
 M8 overlaps M7 by three weeks. Related Work and Architecture sections are
 written at month 6 when there is much to describe and nothing yet to report.
@@ -581,7 +611,120 @@ the array shrinks to 2×2.
 
 ---
 
-## 9. Research Positioning
+## 9. Target Workload and Accuracy Evaluation
+
+### 9.1 The model
+
+`GokulR2003/ECG-DKS-Attention` — a lightweight CNN with Dynamic Kernel Switching
+and self-attention, developed under the MeitY Chips-to-Startup programme.
+
+| Property | Value |
+|---|---|
+| Dataset | MIT-BIH Arrhythmia Database |
+| Beats | 99,443 (79,554 train / 19,889 test) |
+| Input shape | (188, 1) |
+| Classes | 5 — F, N, Q, S, V |
+| Existing quantization | INT8 via TensorFlow Lite |
+
+```
+Input → DKS block (kernels 3/5/7, 64 filters) → Self-Attention (128)
+      → Conv1D(128, k=5) + MaxPool → Conv1D(256, k=5) + MaxPool
+      → GlobalAvgPool → Dense(256) → Softmax
+```
+
+### 9.2 Hardware/software partition
+
+The accelerator executes GEMM-mapped layers only. Everything else runs on the
+host. This is standard edge-NPU partitioning, stated explicitly so that
+accelerator throughput is never misread as end-to-end inference throughput.
+
+| On accelerator | On host |
+|---|---|
+| DKS convolutions (3/5/7) | Softmax |
+| Conv1D 128, Conv1D 256 | Max-pooling, global average pooling |
+| Dense 256 | Attention normalisation |
+| Attention Q/K/V projections | Layer normalisation |
+
+Approximate GEMM shapes after im2col (**estimates, to be confirmed in
+sub-project 3**):
+
+| Layer | M | K | N | MACs |
+|---|---|---|---|---|
+| DKS block | 64 | 3/5/7 | 188 | ~0.18 M |
+| Conv1D 128 | 128 | 320 | ~94 | ~3.9 M |
+| Conv1D 256 | 256 | 640 | ~47 | ~7.7 M |
+| Dense 256 | 256 | 256 | 1 | ~0.07 M |
+| **Total** | | | | **~13 M** |
+
+### 9.3 The workload has enormous real-time margin — and that is the thesis
+
+A 4×4 array delivers 16 MACs/cycle in W8A8 and 64 in W4A4. At ~13 M MACs per
+inference and 50 MHz:
+
+| Mode | Cycles | Latency @ 50 MHz | Inferences/s |
+|---|---|---|---|
+| W8A8 | ~810 k | ~16 ms | ~60 |
+| W4A4 | ~203 k | ~4 ms | ~245 |
+
+ECG arrhythmia detection needs roughly **one inference per heartbeat — about
+1 Hz**. The design therefore delivers 60–245× more throughput than the
+application requires.
+
+That surplus is the entire argument for this architecture. Excess throughput has
+no value in a wearable; converting it into energy savings does. Precision
+scaling, zero-gating, and clock gating are the mechanisms that perform the
+conversion. This framing should open the paper's introduction — it motivates
+every design decision that follows.
+
+### 9.4 Precision sweep
+
+`quantize/precision_sweep.py` performs post-training fake quantization at W8A8,
+W4A8, and W4A4, producing:
+
+1. **Whole-model accuracy per precision mode** — the paper figure that answers
+   "what does W4A4 cost you?"
+2. **Per-layer sensitivity analysis** — which layers tolerate W4A4 and which
+   require W8A8.
+
+Output (2) is dual-purpose: it is a paper figure *and* it is the policy the
+adaptive precision controller implements in sub-project 4. The software analysis
+and the hardware mechanism are derived from the same data.
+
+### 9.5 Metrics: the dataset is severely imbalanced
+
+Normal beats are **87.6%** of the data. Plain accuracy is misleading — a
+classifier that always predicts N scores 87.6%. Reported metrics are therefore:
+
+- **Macro-F1** as the headline number
+- Per-class precision and recall, with **F (0.8%)** and **S (2.8%)** called out
+- Full confusion matrix
+
+### 9.6 Evaluation protocol: state it honestly
+
+MIT-BIH admits two protocols. **Intra-patient** (random beat split) allows beats
+from the same patient into both train and test, and substantially overstates
+performance. **Inter-patient** (AAMI / de Chazal split) separates patients and is
+the rigorous standard. Reviewers in biomedical signal processing check this.
+
+Whichever protocol the model used **must be stated explicitly**. It is not a
+blocker for this work: this is a hardware paper, and the claim is the
+**degradation in accuracy across precision modes**, which is a delta and is
+robust to protocol choice. Absolute accuracy is context; the delta is the result.
+Saying so plainly in the methodology pre-empts the obvious objection.
+
+### 9.7 Two levels of adaptivity
+
+Dynamic Kernel Switching selects among 3/5/7 kernels at runtime. Different kernel
+sizes produce different GEMM shapes, which is precisely what the reconfigurable
+array adapts to. The model's runtime adaptivity and the hardware's runtime
+adaptivity are the same idea at two levels of the stack.
+
+This is the strongest available reading of "self-adaptive" in the project title,
+and it is only available because the workload is the author's own model.
+
+---
+
+## 10. Research Positioning
 
 Precision-scalable MAC design is prior art. Claiming otherwise invites
 rejection. The defensible contributions are:
@@ -595,17 +738,38 @@ rejection. The defensible contributions are:
 3. **Edge-scale co-design** — precision scaling, zero-gating, and clock gating
    characterized *together*, with interaction effects measured. Most published
    work isolates one mechanism.
+4. **End-to-end validation on a real clinical workload** — accuracy, latency,
+   and energy per inference measured on MIT-BIH arrhythmia classification rather
+   than on synthetic GEMM. Most accelerator papers at this scale report only
+   microbenchmarks.
 
 Prior art to position against: Bit Fusion (ISCA'18), BitBlade (DAC'19), DVAFS
 (DATE'17), Envision (ISSCC'17), Stripes (MICRO'16), Loom (DAC'18), Eyeriss
 (JSSC'17), SCNN (ISCA'17), Cnvlutin (ISCA'16), Gemmini (DAC'21).
 
+### 10.1 Self-citation obligations
+
+Two of the author's own repositories feed this work and **must be cited
+explicitly**, with the boundary of new contribution drawn clearly:
+
+- `GokulR2003/ECG-DKS-Attention` — supplies the target model and the accuracy
+  baseline. The model is prior work; its quantization to sub-8-bit precision and
+  its mapping to this accelerator are new.
+- `GokulR2003/zero-dsp-ced-fpga` — supplies the residue-checking approach, if
+  §1.4's week-8 decision brings concurrent error detection into scope. The
+  fixed-width residue checker is prior work; extending it across precision modes
+  would be new.
+
+Undisclosed reuse of one's own prior work is a research-integrity problem, not a
+stylistic one. Disclosed reuse is ordinary and expected.
+
 Target venue: IEEE regional or student-track conference (MWSCAS, ISCAS,
-VLSID, TENCON, iSES).
+VLSID, TENCON, iSES). The MeitY C2S provenance of the ECG model is worth
+mentioning in the acknowledgements.
 
 ---
 
-## 10. Definition of Done
+## 11. Definition of Done
 
 Binary and checkable:
 
@@ -625,3 +789,19 @@ Binary and checkable:
 - [ ] `docs/architecture/` contains interface tables and block diagrams
 
 This list is also the skeleton of the verification report.
+
+### 11.1 Parallel quantization track (weeks 3–10)
+
+- [ ] ECG model reproduced and FP32 baseline macro-F1 confirmed
+- [ ] Evaluation protocol identified and documented (intra- vs inter-patient)
+- [ ] Fake-quantized accuracy at W8A8, W4A8, W4A4 — macro-F1, per-class recall,
+      confusion matrix
+- [ ] Per-layer sensitivity table produced (which layers tolerate W4A4)
+- [ ] GEMM shape table (§9.2) confirmed against the actual model, replacing
+      the current estimates
+- [ ] MAC-count and latency estimates (§9.3) recomputed from measured shapes
+
+### 11.2 Scheduled decision, end of week 8
+
+- [ ] Concurrent error detection (§1.4): **in scope** or **future work** —
+      decided, recorded, and not revisited

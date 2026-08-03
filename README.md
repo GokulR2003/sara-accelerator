@@ -29,6 +29,34 @@ sub-multipliers become four independent MACs at low precision, and because the
 array is output-stationary, their products are consecutive `k`-steps of the same
 dot product and sum into a single accumulator.
 
+## Target workload, and why the architecture looks like this
+
+The accelerator is evaluated end-to-end on
+[ECG-DKS-Attention](https://github.com/GokulR2003/ECG-DKS-Attention) — a
+lightweight CNN with Dynamic Kernel Switching and self-attention, trained on the
+MIT-BIH Arrhythmia Database (99,443 beats, 5 AAMI classes), developed under the
+MeitY Chips-to-Startup programme.
+
+One inference costs roughly **13 M MACs**. A 4×4 array at 50 MHz delivers:
+
+| Mode | Latency | Inferences/s |
+|------|---------|--------------|
+| W8A8 | ~16 ms | ~60 |
+| W4A4 | ~4 ms | ~245 |
+
+Arrhythmia detection needs about **one inference per heartbeat — roughly 1 Hz.**
+The design therefore has 60–245× more throughput than the application needs.
+
+That surplus is the whole argument. Excess throughput is worthless in a wearable;
+converting it into energy savings is not. Precision scaling, zero-gating, and
+clock gating exist to perform that conversion — and the accompanying per-layer
+sensitivity analysis determines how far each layer can be pushed before accuracy
+degrades.
+
+Because the model already switches kernels (3/5/7) at runtime and the array
+reconfigures at runtime, adaptivity appears at both the model and hardware
+levels of the same system.
+
 ## Architecture at a glance
 
 - **Output-stationary systolic array** — partial sums never leave the PE,

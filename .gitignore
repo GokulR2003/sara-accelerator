@@ -34,3 +34,6 @@ syn/quartus/greybox_tmp/
 Thumbs.db
 desktop.ini
 *.swp
+
+# Claude Code local settings
+.claude/settings.local.json

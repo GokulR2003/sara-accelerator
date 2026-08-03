@@ -1,0 +1,36 @@
+# Simulation
+*.vcd
+*.fst
+*.fst.hier
+*.lxt
+*.vvp
+sim_build/
+results.xml
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Yosys / OpenLane
+syn/yosys/out/
+asic/openlane/runs/
+*.blif
+*.json.tmp
+
+# Quartus
+syn/quartus/db/
+syn/quartus/incremental_db/
+syn/quartus/output_files/
+syn/quartus/simulation/
+syn/quartus/greybox_tmp/
+*.qws
+*.rpt.bak
+*.sof
+*.pof
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+*.swp

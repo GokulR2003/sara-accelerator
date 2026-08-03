@@ -44,7 +44,7 @@ Deferred to future work, cited as extensions in the paper, **not** implemented:
 - 8×8 array configuration
 - INT6 precision (see §3.1 — architecturally unjustifiable)
 
-Hooks are left in the RTL where deferred features would attach (§5.6), so the
+Hooks are left in the RTL where deferred features would attach (§5.9), so the
 paper's future-work claims are backed by visible structure rather than assertion.
 
 ### 1.4 Conditional scope: concurrent error detection
@@ -426,9 +426,14 @@ module pe #(
 
 ### 5.9 Deferred-feature hooks
 
-Fault detection is out of scope, but the PE is structured to admit it without
-redesign: transit registers are the natural parity insertion point, and
-`shift_en` already provides a bypass path around a dead PE.
+Fault detection is not implemented in this sub-project, and is subject to the
+week-8 decision in §1.4. The PE is structured to admit it without redesign
+either way: transit registers are the natural insertion point for parity or a
+residue check, and `shift_en` already provides a bypass path around a dead PE.
+
+This matters for the paper regardless of the decision. "The architecture admits
+X, which we leave to future work" is a credible claim when the hook is visibly
+present in the RTL, and an empty one when it is not.
 
 ---
 

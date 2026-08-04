@@ -32,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test: [mult_brick, sat_add, mac_precision, pe, pe_equiv]
+        dut: [mult_brick, sat_add, mac_precision, pe, pe_equiv]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -41,5 +41,5 @@ jobs:
       - name: Install Icarus Verilog
         run: sudo apt-get update && sudo apt-get install -y iverilog
       - run: pip install -r requirements.txt
-      - name: Run ${{ matrix.test }}
-        run: make -C tb/cocotb TEST=${{ matrix.test }}
+      - name: Simulate ${{ matrix.dut }}
+        run: python -m pytest tb/cocotb/test_runner.py -v -k "${{ matrix.dut }}"

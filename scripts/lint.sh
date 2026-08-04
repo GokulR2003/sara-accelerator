@@ -9,6 +9,19 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 STATUS=0
 
+# OSS CAD Suite on Windows ships `verilator` as a Perl wrapper that dies when
+# Pod::Usage is missing from the bundled Perl. verilator_bin is the real
+# executable and behaves identically for lint. On Linux and in CI the plain
+# `verilator` from apt works, so prefer it and fall back only when it is broken.
+if verilator --version >/dev/null 2>&1; then
+  VERILATOR=verilator
+elif verilator_bin --version >/dev/null 2>&1; then
+  VERILATOR=verilator_bin
+else
+  echo "ERROR: no working verilator found on PATH" >&2
+  exit 1
+fi
+
 # Each entry: "<top-module> <source files...>"
 TARGETS=(
   "mult_brick   rtl/primitives/mult_brick.v"

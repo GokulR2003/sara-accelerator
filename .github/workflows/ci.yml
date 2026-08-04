@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main, 'feat/**']
+  pull_request:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Verilator
+        run: sudo apt-get update && sudo apt-get install -y verilator
+      - name: Lint RTL
+        run: bash scripts/lint.sh
+
+  golden:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Test golden model
+        run: python -m pytest golden/ -v
+
+  sim:
+    runs-on: ubuntu-latest
+    needs: [lint, golden]
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [mult_brick, sat_add, mac_precision, pe, pe_equiv]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Icarus Verilog
+        run: sudo apt-get update && sudo apt-get install -y iverilog
+      - run: pip install -r requirements.txt
+      - name: Run ${{ matrix.test }}
+        run: make -C tb/cocotb TEST=${{ matrix.test }}

@@ -46,7 +46,10 @@ for name in "${TARGETS[@]}"; do
   "$MS/vlog.exe" -work "$WORK" -quiet +incdir+. $srcs 2>&1 \
     | grep -E "^\*\* (Error|Warning)" || true
 
+  # -l keeps ModelSim's transcript inside build/ instead of dropping it in
+  # the repository root, where it was getting picked up by git.
   out=$("$MS/vsim.exe" -c -quiet -work "$WORK" \
+        -l "$ROOT/build/msim_transcript.log" \
         -do "run -all; quit -f" "tb_$name" 2>&1)
   echo "$out" | grep -E "MISMATCH|RANGE|RESULT|fired|^# (PASS|FAIL)|Error:" || true
 

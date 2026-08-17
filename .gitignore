@@ -52,3 +52,11 @@ syn/quartus/incremental_db/
 syn/quartus/*.log
 syn/quartus/*.qws
 syn/quartus/*.rpt
+
+# ModelSim artifacts
+transcript
+vsim.wlf
+modelsim.ini
+*.mpf
+*.cr.mti
+work/

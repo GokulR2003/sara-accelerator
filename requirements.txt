@@ -1,0 +1,4 @@
+# cocotb removed: see docs/superpowers/plans - the testbenches are plain
+# Verilog driven by Python-generated vectors, run under ModelSim and Icarus.
+pytest==8.3.4
+numpy==2.2.1

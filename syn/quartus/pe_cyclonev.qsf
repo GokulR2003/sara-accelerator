@@ -1,0 +1,45 @@
+# Quartus Prime 20.1 project for the PE synthesis smoke-test.
+#
+# Device: Cyclone V 5CSEMA5F31C6 (DE1-SoC). Change DEVICE to match the board
+# actually available; the RTL is vendor-neutral and does not depend on it.
+
+set_global_assignment -name FAMILY "Cyclone V"
+set_global_assignment -name DEVICE 5CSEMA5F31C6
+set_global_assignment -name TOP_LEVEL_ENTITY pe
+set_global_assignment -name PROJECT_OUTPUT_DIRECTORY output_files
+
+set_global_assignment -name VERILOG_FILE ../../rtl/primitives/mult_brick.v
+set_global_assignment -name VERILOG_FILE ../../rtl/primitives/sat_add.v
+set_global_assignment -name VERILOG_FILE ../../rtl/primitives/clock_gate.v
+set_global_assignment -name VERILOG_FILE ../../rtl/mac/mac_precision.v
+set_global_assignment -name VERILOG_FILE ../../rtl/pe/pe.v
+
+set_global_assignment -name SDC_FILE pe_cyclonev.sdc
+
+# USE_ICG=0: gated clocks fight the FPGA's dedicated clock tree. Quartus infers
+# clock enables from the register enables instead, which is the correct FPGA
+# implementation of the same intent.
+set_parameter -name USE_ICG 0
+
+# CRITICAL: force logic-element multipliers.
+#
+# Cyclone V has hardened variable-precision DSP blocks with a 9x9 mode, and
+# Quartus will absorb mult_brick into them given the chance. If it does, the
+# FPGA results measure Intel's multiplier rather than this architecture and
+# stop correlating with the SKY130 numbers. The multstyle attribute in
+# mult_brick.v is the primary defence; this is the backup.
+set_global_assignment -name DSP_BLOCK_BALANCING "LOGIC ELEMENTS"
+
+set_global_assignment -name POWER_DEFAULT_TOGGLE_RATE "12.5%"
+
+# The PE is a leaf block being characterised in isolation, so it has far more
+# ports than the device has pins. Virtual pins keep the fitter from failing on
+# pin assignment; this is a characterisation build, not a bitstream.
+set_instance_assignment -name VIRTUAL_PIN ON -to a_in
+set_instance_assignment -name VIRTUAL_PIN ON -to w_in
+set_instance_assignment -name VIRTUAL_PIN ON -to acc_from_above
+set_instance_assignment -name VIRTUAL_PIN ON -to a_out
+set_instance_assignment -name VIRTUAL_PIN ON -to w_out
+set_instance_assignment -name VIRTUAL_PIN ON -to acc_to_below
+set_instance_assignment -name VIRTUAL_PIN ON -to brick_active
+set_instance_assignment -name VIRTUAL_PIN ON -to mode

@@ -1,0 +1,38 @@
+# SKY130 synthesis smoke-test for the PE.
+#
+# This is not a signoff flow. It produces the cell-count baseline recorded in
+# docs/reports/area-baseline.md, and it catches structural problems simulation
+# cannot: inferred latches, unintentionally wide arithmetic, combinational
+# loops, and hierarchy errors.
+#
+# Run from the repository root:
+#   yosys syn/yosys/synth_sky130.ys
+
+# The ICG cell must be resolvable because Yosys elaborates clock_gate under
+# its default USE_ICG=1 even though this smoke-test builds USE_ICG=0.
+read_verilog syn/sky130_fd_sc_hd__dlclkp_1.v
+
+read_verilog rtl/primitives/mult_brick.v
+read_verilog rtl/primitives/sat_add.v
+read_verilog rtl/primitives/clock_gate.v
+read_verilog rtl/mac/mac_precision.v
+read_verilog rtl/pe/pe.v
+
+# USE_ICG=0 so the SKY130 cell is not required for this smoke-test. Real ICG
+# insertion is exercised in the OpenLane flow at milestone M7.
+chparam -set USE_ICG 0 pe
+
+hierarchy -check -top pe
+
+synth -top pe
+
+# A latch here would mean a combinational always block fails to assign every
+# output on every path - most likely the operand router or the gate decoder.
+# This must be zero, so assert it rather than leaving it to be noticed.
+select -assert-none t:$dlatch
+select -assert-none t:$_DLATCH_*
+
+check -assert
+stat
+
+write_verilog -noattr syn/yosys/pe_netlist.v

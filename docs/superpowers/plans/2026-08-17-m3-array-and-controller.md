@@ -367,6 +367,30 @@ git add golden/gemm_model.py golden/test_gemm_model.py
 git commit -m "Add golden GEMM model with schedule and skip-mask reference"
 ```
 
+### Amendment — review findings against the code above
+
+Task review found three real defects in the Step 1 / Step 3 code as written. They were fixed during execution; the repository is authoritative. Recorded here so this plan does not mandate them again:
+
+1. **`mode` was decorative in `gemm()`.** The arithmetic is correctly
+   mode-independent — the array genuinely computes exact products of 4-bit
+   operands in W4A4, so a plain integer GEMM is the right reference. The defect
+   was that passing 8-bit operands with `MODE_W4A4` silently produced a
+   reference the hardware can never match, since hardware sees only the low
+   nibble. Fixed by **validating operand ranges per mode** and raising
+   `ValueError` on violation.
+2. **`test_gemm_runs_in_all_modes` asserted only shape and dtype** — a
+   tautology that would pass against any implementation. Replaced with
+   value-equality against numpy using in-range operands per mode, plus a test
+   that out-of-range operands raise.
+3. **`test_masked_gemm_equals_unmasked_on_masked_B` did not exercise the skip
+   branch.** It compared masked-B-with-mask against masked-B-without-mask;
+   since the rows were already zeroed, deleting the mask branch entirely would
+   not have failed it. Rewritten to pass *unmasked* B with the mask and compare
+   against masked B without, and to assert the two differ from the no-mask
+   result so it cannot pass vacuously.
+
+Also added coverage for `make_mask(clustered=True)`, which had none.
+
 ---
 
 ## Task 2: `skew_buffer`
@@ -2208,7 +2232,291 @@ git commit -m "Prove Tier-2 skip equivalence and measure speedup from hardware"
 
 ---
 
-## Task 10: P sweep, PPA scaling, and architecture docs
+## Task 10: Packed multi-precision streaming
+
+**Files:**
+- Modify: `rtl/array/array_controller.v`
+- Modify: `tb/vectors/gen_gemm_vectors.py`
+- Modify: `tb/modelsim/tb_array.v`, `tb/modelsim/tb_array_skip.v`
+
+**Interfaces:**
+- Consumes: `array_controller`, `array_top`, `gen_gemm_vectors.py`, both array testbenches
+- Produces: `array_controller` gains `k_step` behaviour and a `k_groups` output; the testbenches pack `k_step` consecutive k-values per operand word
+
+### Why this task exists
+
+The PE reaches 2×/4× throughput by **packing multiple k-values into one 16-bit operand word** — four independent products summing into one accumulator is what "4 MACs/cycle" means. Streaming one k at a time with a single value in lane 0 produces *correct results* but only 1 MAC/cycle, which would verify mode propagation while leaving the 1×/2×/4× throughput claim unmeasured at array level.
+
+Operand packing follows the spec's table exactly:
+
+| Mode | `k_step` | `a_in` lane i packs | `w_in` lane j packs |
+|---|---|---|---|
+| W8A8 | 1 | `A[m+i][g]` in bits [7:0] | `B[g][n+j]` in bits [7:0] |
+| W4A8 | 2 | `A[m+i][2g]` in [7:0], `A[m+i][2g+1]` in [15:8] | `B[2g][n+j]` in [3:0], `B[2g+1][n+j]` in [7:4] |
+| W4A4 | 4 | `A[m+i][4g+l]` in bits `[4l+3:4l]`, l=0..3 | `B[4g+l][n+j]` in bits `[4l+3:4l]`, l=0..3 |
+
+The streaming index becomes a **group index `g`**, not a raw `k`. Partial final groups are harmless: unused lanes are zero and contribute zero.
+
+- [ ] **Step 1: Add `k_step` and group counting to the controller**
+
+In `rtl/array/array_controller.v`, add these outputs to the port list, after `partial_mask`:
+
+```verilog
+  // Streaming granularity. In W4A8 two k-values share one operand word and in
+  // W4A4 four do, so the controller streams GROUPS of k rather than single
+  // indices. k_idx therefore carries a group index; the datapath multiplies by
+  // k_step to recover the base k.
+  output wire [2:0]        k_step,
+  output wire [DIM_W-1:0]  k_groups,
+```
+
+Then add the logic, immediately before the `partial_mask` generate block:
+
+```verilog
+  // k_step is 1, 2, or 4 by mode. The reserved encoding decodes as W8A8.
+  assign k_step = (mode_reg == 2'b01) ? 3'd2 :
+                  (mode_reg == 2'b10) ? 3'd4 : 3'd1;
+
+  // ceil(k_reg / k_step) without a divider - k_step is always a power of two.
+  assign k_groups = (mode_reg == 2'b01) ? ((k_reg + 16'd1) >> 1) :
+                    (mode_reg == 2'b10) ? ((k_reg + 16'd3) >> 2) :
+                                            k_reg;
+```
+
+- [ ] **Step 2: Feed the sequencer group counts, not k counts**
+
+In `rtl/array/array_top.v`, the `k_sequencer` currently receives `cfg_k`. It must receive the group count instead. Add a wire and rewire:
+
+```verilog
+  wire [DIM_W-1:0]  ctrl_k_groups;
+  wire [2:0]        ctrl_k_step;
+```
+
+Change the `k_sequencer` instantiation's `k_total` connection from `.k_total (cfg_k)` to:
+
+```verilog
+    .k_total (ctrl_k_groups),
+```
+
+Add to the `array_controller` instantiation:
+
+```verilog
+    .k_step (ctrl_k_step), .k_groups (ctrl_k_groups),
+```
+
+And expose both on `array_top`'s port list so the datapath can use them:
+
+```verilog
+  output wire [2:0]          k_step,
+  output wire [DIM_W-1:0]    k_groups,
+```
+
+with `assign k_step = ctrl_k_step;` and `assign k_groups = ctrl_k_groups;`.
+
+⚠️ `k_groups` depends on `mode_reg`, which is latched in `S_IDLE` when `start` asserts. `seq_start` fires in `S_CONFIG`, one state later, so `k_groups` is already valid when the sequencer samples it. Do not move the sequencer start earlier.
+
+- [ ] **Step 3: Emit group-granular masks and multi-mode cases**
+
+In `tb/vectors/gen_gemm_vectors.py`, add `MODE_W4A8, MODE_W4A4` to the `mac_model` import. Add this function:
+
+```python
+def group_mask(mask, k_step):
+    """Collapse a per-k mask to per-group.
+
+    A group is skippable only when every k inside it is skippable - otherwise
+    skipping it would drop real work. This is why the mask is coarsened here in
+    Python rather than in hardware: k_sequencer then needs no change at all, it
+    just walks groups.
+    """
+    groups = (len(mask) + k_step - 1) // k_step
+    out = []
+    for g in range(groups):
+        chunk = mask[g * k_step:(g + 1) * k_step]
+        out.append(1 if all(chunk) and len(chunk) > 0 else 0)
+    return out
+```
+
+In `gen_case`, replace the mask-writing block with one that emits the group mask and reports the step:
+
+```python
+    k_step = {MODE_W8A8: 1, MODE_W4A8: 2, MODE_W4A4: 4}[mode]
+    gmask = group_mask(mask, k_step)
+    with open(OUT / f"gemm_{tag}_mask.hex", "w") as fh:
+        for m in gmask:
+            fh.write(f"{m}\n")
+```
+
+and add `k_step=k_step, K_groups=len(gmask)` to the returned dict, plus `` `define GEMM_{t}_KSTEP `` and `` `define GEMM_{t}_KGROUPS `` to the header written in `main()`.
+
+Add two cases to `main()`. Operand ranges must match what each mode's lanes can hold — 4-bit lanes cannot carry 8-bit values:
+
+```python
+        gen_case("w4a8",     8,  8,  16, MODE_W4A8, 0.0,  109),
+        gen_case("w4a4",     8,  8,  16, MODE_W4A4, 0.0,  110),
+```
+
+and inside `gen_case`, clamp the ranges by mode:
+
+```python
+    a_lo, a_hi = (-128, 128) if mode != MODE_W4A4 else (-8, 8)
+    w_lo, w_hi = (-128, 128) if mode == MODE_W8A8 else (-8, 8)
+```
+
+using those in place of the hardcoded `-128, 128` for the random path.
+
+- [ ] **Step 4: Pack operands in `tb_array.v`**
+
+Replace the operand assignment inside `run_tile`'s streaming loop. The loop variable becomes a group index, and each lane packs `k_step` values:
+
+```verilog
+      // Stream groups. Each operand word carries k_step consecutive k-values,
+      // which is how the PE reaches 2x and 4x throughput.
+      for (g = 0; g < KGROUPS; g = g + 1) begin
+        @(negedge clk);
+        for (lane = 0; lane < P; lane = lane + 1) begin
+          a_in[lane*16 +: 16] = pack_a(mt + lane, g);
+          w_in[lane*16 +: 16] = pack_w(g, nt + lane);
+        end
+        acc_clr_in = (g == 0);
+        valid_in   = 1'b1;
+      end
+```
+
+with `integer g;` declared alongside the other loop variables, `KGROUPS` and `KSTEP` as module-level `integer`s set by `run_case`, and these two functions added:
+
+```verilog
+  // Pack k_step consecutive k-values of row m into one operand word.
+  function [15:0] pack_a;
+    input integer m, g;
+    integer l, kk;
+    reg [15:0] acc;
+    begin
+      acc = 16'h0000;
+      for (l = 0; l < KSTEP; l = l + 1) begin
+        kk = g*KSTEP + l;
+        if (KSTEP == 1)      acc[7:0]        = A_at(m, kk);
+        else if (KSTEP == 2) acc[l*8 +: 8]   = A_at(m, kk);
+        else                 acc[l*4 +: 4]   = A_at(m, kk);
+      end
+      pack_a = acc;
+    end
+  endfunction
+
+  function [15:0] pack_w;
+    input integer g, n;
+    integer l, kk;
+    reg [15:0] acc;
+    begin
+      acc = 16'h0000;
+      for (l = 0; l < KSTEP; l = l + 1) begin
+        kk = g*KSTEP + l;
+        if (KSTEP == 1)      acc[7:0]      = B_at(kk, n);
+        else                 acc[l*4 +: 4] = B_at(kk, n);
+      end
+      pack_w = acc;
+    end
+  endfunction
+```
+
+Note the asymmetry in `pack_w`: weights are 4-bit in both W4A8 and W4A4, so only W8A8 uses the 8-bit form. That mirrors the spec's packing table — activations narrow at W4A4 but weights narrow at W4A8 already.
+
+`run_case` gains `mode` and `k_step` arguments, sets `mode`, `KSTEP`, and `KGROUPS`, and every existing `run_case` call passes `2'b00, 1` for W8A8. Add two calls for the new cases:
+
+```verilog
+    $readmemh("tb/vectors/gemm_w4a8_a.hex", Amem);
+    $readmemh("tb/vectors/gemm_w4a8_b.hex", Bmem);
+    $readmemh("tb/vectors/gemm_w4a8_c.hex", Cexp);
+    run_case("w4a8", `GEMM_W4A8_M, `GEMM_W4A8_N, `GEMM_W4A8_K, 2'b01, `GEMM_W4A8_KSTEP);
+
+    $readmemh("tb/vectors/gemm_w4a4_a.hex", Amem);
+    $readmemh("tb/vectors/gemm_w4a4_b.hex", Bmem);
+    $readmemh("tb/vectors/gemm_w4a4_c.hex", Cexp);
+    run_case("w4a4", `GEMM_W4A4_M, `GEMM_W4A4_N, `GEMM_W4A4_K, 2'b10, `GEMM_W4A4_KSTEP);
+```
+
+- [ ] **Step 5: Run and confirm results plus cycle reduction**
+
+```bash
+bash scripts/msim.sh array
+```
+
+Expected: `errors=0` and `PASS`, with check count now 1,210 + 64 + 64 = **1,338**.
+
+Both new cases have K=16. W4A8 streams 8 groups, W4A4 streams 4 — against W8A8's 16. **That reduction is the 2×/4× throughput claim, measured.** Add a `$display` reporting `KGROUPS` per case so the numbers appear in the log rather than having to be inferred.
+
+- [ ] **Step 6: Pack operands in `tb_array_skip.v` too**
+
+The skip testbench drives operands from a combinational `always @(*)` block keyed on the DUT's `k_idx`, which is now a group index. Apply the same packing, reading `k_step` from the DUT's new output rather than a local constant:
+
+```verilog
+  // k_idx is a group index; k_step says how many k-values share a word.
+  integer lane, l, kk;
+  always @(*) begin
+    for (lane = 0; lane < P; lane = lane + 1) begin
+      a_in[lane*16 +: 16] = 16'h0000;
+      w_in[lane*16 +: 16] = 16'h0000;
+      for (l = 0; l < 4; l = l + 1) begin
+        if (l < k_step) begin
+          kk = k_idx*k_step + l;
+          if ((m_tile_base + lane) < cfg_m && kk < cfg_k) begin
+            if (k_step == 1)
+              a_in[lane*16 +: 8] = Amem[(m_tile_base + lane)*cfg_k + kk];
+            else if (k_step == 2)
+              a_in[lane*16 + l*8 +: 8] = Amem[(m_tile_base + lane)*cfg_k + kk];
+            else
+              a_in[lane*16 + l*4 +: 4] = Amem[(m_tile_base + lane)*cfg_k + kk];
+          end
+          if ((n_tile_base + lane) < cfg_n && kk < cfg_k) begin
+            if (k_step == 1)
+              w_in[lane*16 +: 8] = Bmem[kk*cfg_n + (n_tile_base + lane)];
+            else
+              w_in[lane*16 + l*4 +: 4] = Bmem[kk*cfg_n + (n_tile_base + lane)];
+          end
+        end
+      end
+    end
+  end
+```
+
+Add `wire [2:0] k_step; wire [DIM_W-1:0] k_groups;` and connect both from `array_top`. The mask generate block's bound changes from `cfg_k` to `k_groups`, because the mask is now group-granular:
+
+```verilog
+      assign mask_window[g] = ((mask_addr + g) < k_groups) ? Mask[mask_addr + g]
+                                                           : 1'b1;
+```
+
+- [ ] **Step 7: Run the skip suite and the full regression**
+
+```bash
+bash scripts/msim.sh array_skip
+```
+
+Expected: `PASS`, unchanged skip behaviour — the sparse cases are W8A8 so `k_step=1` and grouping is a no-op there. This step is a regression check on the rewiring, not new coverage.
+
+```bash
+bash scripts/regress.sh
+```
+
+Expected: everything PASS, M2 suite still at 90,688 checks.
+
+- [ ] **Step 8: Verify lint**
+
+```bash
+bash scripts/lint.sh
+```
+
+Expected: `lint: clean`.
+
+- [ ] **Step 9: Commit**
+
+```bash
+git add rtl/array/array_controller.v rtl/array/array_top.v tb/vectors/gen_gemm_vectors.py tb/modelsim/tb_array.v tb/modelsim/tb_array_skip.v
+git commit -m "Add packed multi-precision streaming for 2x and 4x throughput"
+```
+
+---
+
+## Task 11: P sweep, PPA scaling, and architecture docs
 
 **Files:**
 - Create: `syn/yosys/synth_array.ys`

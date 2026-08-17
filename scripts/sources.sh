@@ -27,15 +27,18 @@ ORDER=(mult_brick sat_add mac_precision mac_stream pe pe_equiv skew_buffer array
 # deterministic - fixed seeds - so the same vectors come back every time.
 ensure_vectors() {
   local root="$1"
-  [ -f "$root/tb/vectors/vector_counts.vh" ] && return 0
+  if [ -f "$root/tb/vectors/vector_counts.vh" ] && \
+     [ -f "$root/tb/vectors/gemm_cases.vh" ]; then
+    return 0
+  fi
 
   echo "=== generating vectors ==="
-  if [ -x "$root/.venv/Scripts/python.exe" ]; then
-    "$root/.venv/Scripts/python.exe" "$root/tb/vectors/gen_vectors.py"
-  elif [ -x "$root/.venv/bin/python" ]; then
-    "$root/.venv/bin/python" "$root/tb/vectors/gen_vectors.py"
-  else
-    python "$root/tb/vectors/gen_vectors.py"
+  local py
+  if   [ -x "$root/.venv/Scripts/python.exe" ]; then py="$root/.venv/Scripts/python.exe"
+  elif [ -x "$root/.venv/bin/python" ];        then py="$root/.venv/bin/python"
+  else                                              py="python"
   fi
+  "$py" "$root/tb/vectors/gen_vectors.py"
+  "$py" "$root/tb/vectors/gen_gemm_vectors.py"
   echo
 }

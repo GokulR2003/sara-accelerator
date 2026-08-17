@@ -138,13 +138,81 @@ module tb_array;
     end
   endtask
 
+  // ---------------------------------------------------------------
+  // Guard against a silent vector-load failure. `$readmemh` leaves a
+  // memory at X if the file it names is missing or malformed, and `!==`
+  // treats X against an (equally unloaded) X expectation as a match - a
+  // run that never actually loaded data would still print PASS. Reduction
+  // XOR of an X-containing value is X, which is what this task catches.
+  // ---------------------------------------------------------------
+  task check_loaded;
+    input [127:0] label;
+    begin
+      if (^Amem[0] === 1'bx || ^Bmem[0] === 1'bx || ^Cexp[0] === 1'bx) begin
+        $display("  FATAL: vector load failed for %0s - memory is X", label);
+        errors = errors + 1;
+      end
+    end
+  endtask
+
   initial begin
     errors = 0; checked = 0;
 
     $readmemh("tb/vectors/gemm_single_a.hex", Amem);
     $readmemh("tb/vectors/gemm_single_b.hex", Bmem);
     $readmemh("tb/vectors/gemm_single_c.hex", Cexp);
+    check_loaded("single");
     run_case("single", `GEMM_SINGLE_M, `GEMM_SINGLE_N, `GEMM_SINGLE_K);
+
+    $readmemh("tb/vectors/gemm_multi_a.hex", Amem);
+    $readmemh("tb/vectors/gemm_multi_b.hex", Bmem);
+    $readmemh("tb/vectors/gemm_multi_c.hex", Cexp);
+    check_loaded("multi");
+    run_case("multi", `GEMM_MULTI_M, `GEMM_MULTI_N, `GEMM_MULTI_K);
+
+    // Partial tiles: M=6, N=7 with P=4. The last tile in each dimension is
+    // ragged, and lanes past the edge must be discarded, not accumulated.
+    $readmemh("tb/vectors/gemm_partial_a.hex", Amem);
+    $readmemh("tb/vectors/gemm_partial_b.hex", Bmem);
+    $readmemh("tb/vectors/gemm_partial_c.hex", Cexp);
+    check_loaded("partial");
+    run_case("partial", `GEMM_PARTIAL_M, `GEMM_PARTIAL_N, `GEMM_PARTIAL_K);
+
+    // K < P: fill and drain dominate. This is the DKS-block shape.
+    $readmemh("tb/vectors/gemm_kltp_a.hex", Amem);
+    $readmemh("tb/vectors/gemm_kltp_b.hex", Bmem);
+    $readmemh("tb/vectors/gemm_kltp_c.hex", Cexp);
+    check_loaded("k<P");
+    run_case("k<P", `GEMM_KLTP_M, `GEMM_KLTP_N, `GEMM_KLTP_K);
+
+    // K = 1: single accumulate, no streaming at all.
+    $readmemh("tb/vectors/gemm_k1_a.hex", Amem);
+    $readmemh("tb/vectors/gemm_k1_b.hex", Bmem);
+    $readmemh("tb/vectors/gemm_k1_c.hex", Cexp);
+    check_loaded("K=1");
+    run_case("K=1", `GEMM_K1_M, `GEMM_K1_N, `GEMM_K1_K);
+
+    // Realistic shape, for cycle measurement as much as correctness.
+    $readmemh("tb/vectors/gemm_big_a.hex", Amem);
+    $readmemh("tb/vectors/gemm_big_b.hex", Bmem);
+    $readmemh("tb/vectors/gemm_big_c.hex", Cexp);
+    check_loaded("big");
+    run_case("big", `GEMM_BIG_M, `GEMM_BIG_N, `GEMM_BIG_K);
+
+    // Saturation must survive tiling and drain. K=800 of 127*127 clamps at
+    // ACC_MAX; -128*127 clamps at ACC_MIN. Constant operands make this
+    // deterministic rather than hoping random data reaches the limit.
+    $readmemh("tb/vectors/gemm_satpos_a.hex", Amem);
+    $readmemh("tb/vectors/gemm_satpos_b.hex", Bmem);
+    $readmemh("tb/vectors/gemm_satpos_c.hex", Cexp);
+    check_loaded("sat+");
+    run_case("sat+", `GEMM_SATPOS_M, `GEMM_SATPOS_N, `GEMM_SATPOS_K);
+
+    $readmemh("tb/vectors/gemm_satneg_a.hex", Amem);
+    $readmemh("tb/vectors/gemm_satneg_b.hex", Bmem);
+    $readmemh("tb/vectors/gemm_satneg_c.hex", Cexp);
+    check_loaded("sat-");
+    run_case("sat-", `GEMM_SATNEG_M, `GEMM_SATNEG_N, `GEMM_SATNEG_K);
 
     $display("RESULT tb_array: checked=%0d errors=%0d", checked, errors);
     if (errors == 0 && checked > 0) $display("PASS");

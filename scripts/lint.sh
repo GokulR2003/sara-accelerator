@@ -43,6 +43,14 @@ TARGETS=(
   "clock_gate|-GUSE_ICG=0|$ICG rtl/primitives/clock_gate.v"
   "mac_precision|-GUSE_ICG=0|$ICG rtl/primitives/mult_brick.v rtl/primitives/sat_add.v rtl/primitives/clock_gate.v rtl/mac/mac_precision.v"
   "pe|-GUSE_ICG=0|$ICG rtl/primitives/mult_brick.v rtl/primitives/sat_add.v rtl/primitives/clock_gate.v rtl/mac/mac_precision.v rtl/pe/pe.v"
+  # skew_buffer is instantiated at P=2,4,8 and W=1,16 (control vs. operand
+  # lanes) - all six combinations must elaborate clean, not just the default.
+  "skew_buffer|-GP=2 -GW=16|rtl/array/skew_buffer.v"
+  "skew_buffer|-GP=4 -GW=16|rtl/array/skew_buffer.v"
+  "skew_buffer|-GP=8 -GW=16|rtl/array/skew_buffer.v"
+  "skew_buffer|-GP=2 -GW=1|rtl/array/skew_buffer.v"
+  "skew_buffer|-GP=4 -GW=1|rtl/array/skew_buffer.v"
+  "skew_buffer|-GP=8 -GW=1|rtl/array/skew_buffer.v"
 )
 
 for entry in "${TARGETS[@]}"; do
@@ -59,7 +67,7 @@ for entry in "${TARGETS[@]}"; do
     continue
   fi
 
-  echo "LINT  $top"
+  echo "LINT  $top ${flags:+($flags)}"
   # shellcheck disable=SC2086
   ( cd "$ROOT" && $VERILATOR --lint-only -Wall $flags --top-module "$top" $files ) || STATUS=1
 done

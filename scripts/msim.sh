@@ -51,7 +51,7 @@ for name in "${TARGETS[@]}"; do
   out=$("$MS/vsim.exe" -c -quiet -work "$WORK" \
         -l "$ROOT/build/msim_transcript.log" \
         -do "run -all; quit -f" "tb_$name" 2>&1)
-  echo "$out" | grep -E "MISMATCH|RANGE|RESULT|fired|^# (PASS|FAIL)|Error:" || true
+  echo "$out" | grep -E "MISMATCH|RANGE|FATAL|RESULT|fired|^# (PASS|FAIL)|Error:" || true
 
   if echo "$out" | grep -q "^# PASS"; then
     :

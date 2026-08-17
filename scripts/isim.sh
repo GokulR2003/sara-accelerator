@@ -44,7 +44,7 @@ for name in "${TARGETS[@]}"; do
   fi
 
   out=$(vvp "$BUILD/$name.vvp" 2>&1)
-  echo "$out" | grep -E "MISMATCH|RANGE|RESULT|fired|^PASS|^FAIL|ERROR" || true
+  echo "$out" | grep -E "MISMATCH|RANGE|FATAL|RESULT|fired|^PASS|^FAIL|ERROR" || true
 
   if echo "$out" | grep -q "^PASS"; then
     :

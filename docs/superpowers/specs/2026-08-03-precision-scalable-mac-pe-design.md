@@ -439,9 +439,20 @@ present in the RTL, and an empty one when it is not.
 
 ## 6. Verification
 
-### 6.1 Environment: cocotb
+### 6.1 Environment
 
-Testbenches are written in Python via cocotb, driving Icarus Verilog.
+> **Superseded during implementation (2026-08-17).** cocotb was removed. Its
+> prebuilt Windows VPI module is MSVC-built and will not load into either
+> available simulator here, and writing a second suite purely for CI would mean
+> two things to keep in step.
+>
+> **What was built instead:** the golden model — the genuinely valuable part —
+> stays in Python and generates test vectors. The testbenches are plain Verilog
+> that apply those vectors and compare. One suite runs under **ModelSim**
+> locally and **Icarus** in CI, and both produce identical results. The
+> comparison below is retained because its reasoning about UVM still holds.
+
+The original analysis, which selected cocotb:
 
 | | cocotb + Icarus | Pure Verilog TB | SystemVerilog / UVM |
 |---|---|---|---|
@@ -776,24 +787,31 @@ mentioning in the acknowledgements.
 
 ## 11. Definition of Done
 
-Binary and checkable:
+Binary and checkable. **Status as of 2026-08-17:**
 
-- [ ] `mult_brick` — 1,024 / 1,024 exhaustive cases pass
-- [ ] `mac_precision` W8A8 — 65,536 / 65,536 operand pairs pass
-- [ ] `mac_precision` W4A8, W4A4 — per-lane exhaustive + randomized cross-lane
-- [ ] Accumulation and saturation — randomized K-streams vs golden, both
-      saturation directions exercised
-- [ ] `pe` — gating-equivalence property passes at 0/25/50/75/100% sparsity
-- [ ] Mode-transition contract asserted, all 6 ordered pairs pass
-- [ ] `verilator --lint-only -Wall` — zero warnings
-- [ ] Yosys → SKY130 synthesis completes; cell count and area captured
-- [ ] Quartus → Cyclone V synthesis completes; ALMs and Fmax captured, **DSP
-      inference confirmed off**
-- [ ] Coverage matrix ≥ 90% of defined bins
-- [ ] GitHub Actions CI green
-- [ ] `docs/architecture/` contains interface tables and block diagrams
+- [x] `mult_brick` — **1,024 / 1,024** exhaustive cases pass
+- [x] `mac_precision` W8A8 — **65,536 / 65,536** operand pairs pass
+- [x] `mac_precision` W4A8, W4A4 — per-lane exhaustive + randomised cross-lane
+- [x] Accumulation and saturation — K-streams vs golden, both saturation
+      directions, run per-step *and* back-to-back at full throughput
+- [x] `pe` — gating-equivalence passes at 0/25/50/75/100% sparsity, with a
+      negative control confirming gating actually fires (400/400 cycles)
+- [x] Mode-transition contract, all 6 ordered pairs
+- [x] `verilator --lint-only -Wall` — **zero warnings**
+- [x] Yosys → SKY130 — **1,344 cells, 107 flops, zero latches (asserted)**
+- [x] Quartus → Cyclone V — **197 ALMs, 116.58 MHz, 0 / 87 DSP blocks**
+- [x] Coverage matrix — **29 / 29 bins = 100%**
+- [x] GitHub Actions CI green — lint, golden, coverage, synthesis, simulate
+- [ ] `docs/architecture/` interface tables and block diagrams — **carried
+      forward to M3**, where they are extracted from this spec alongside the
+      array documentation
 
-This list is also the skeleton of the verification report.
+**Totals: 90,688 checks, 0 errors**, reproduced identically under two
+independent simulators (ModelSim locally, Icarus in CI).
+
+This list is also the skeleton of the verification report. Measured PPA is in
+[`docs/reports/area-baseline.md`](../../reports/area-baseline.md); coverage is in
+[`docs/reports/coverage.md`](../../reports/coverage.md).
 
 ### 11.1 Parallel quantization track (weeks 3–10)
 

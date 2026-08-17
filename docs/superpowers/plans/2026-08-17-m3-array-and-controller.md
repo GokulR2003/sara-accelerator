@@ -983,7 +983,7 @@ if __name__ == "__main__":
 ./.venv/Scripts/python.exe tb/vectors/gen_gemm_vectors.py
 ```
 
-Expected: eight case lines, then `8 cases written`.
+Expected: ten case lines, then `10 cases written` - eight shape cases plus the two saturation cases.
 
 - [ ] **Step 3: Write the failing testbench**
 

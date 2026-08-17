@@ -17,23 +17,32 @@ if verilator --version >/dev/null 2>&1; then
   VERILATOR=verilator
 elif verilator_bin --version >/dev/null 2>&1; then
   VERILATOR=verilator_bin
+  # verilator_bin does not locate its own data files the way the wrapper does.
+  if [ -z "${VERILATOR_ROOT:-}" ] && [ -d "/c/oss-cad-suite/share/verilator" ]; then
+    export VERILATOR_ROOT="C:/oss-cad-suite/share/verilator"
+  fi
 else
   echo "ERROR: no working verilator found on PATH" >&2
   exit 1
 fi
 
-# Each entry: "<top-module> <source files...>"
+# Each entry: "<top-module>|<extra verilator flags>|<source files...>"
+#
+# USE_ICG=0 wherever clock_gate is reachable: USE_ICG=1 instantiates the SKY130
+# cell, which is not available to a lint-only run.
 TARGETS=(
-  "mult_brick   rtl/primitives/mult_brick.v"
-  "sat_add      rtl/primitives/sat_add.v"
-  "clock_gate   rtl/primitives/clock_gate.v"
-  "mac_precision rtl/primitives/mult_brick.v rtl/primitives/sat_add.v rtl/primitives/clock_gate.v rtl/mac/mac_precision.v"
-  "pe           rtl/primitives/mult_brick.v rtl/primitives/sat_add.v rtl/primitives/clock_gate.v rtl/mac/mac_precision.v rtl/pe/pe.v"
+  "mult_brick||rtl/primitives/mult_brick.v"
+  "sat_add||rtl/primitives/sat_add.v"
+  "clock_gate|-GUSE_ICG=0|rtl/primitives/clock_gate.v"
+  "mac_precision|-GUSE_ICG=0|rtl/primitives/mult_brick.v rtl/primitives/sat_add.v rtl/primitives/clock_gate.v rtl/mac/mac_precision.v"
+  "pe|-GUSE_ICG=0|rtl/primitives/mult_brick.v rtl/primitives/sat_add.v rtl/primitives/clock_gate.v rtl/mac/mac_precision.v rtl/pe/pe.v"
 )
 
 for entry in "${TARGETS[@]}"; do
-  read -r top files <<< "$entry"
-  # Skip targets whose sources do not exist yet.
+  IFS='|' read -r top flags files <<< "$entry"
+  # Trim whitespace from the module name.
+  top="$(echo "$top" | tr -d ' ')"
+
   missing=0
   for f in $files; do
     [ -f "$ROOT/$f" ] || missing=1
@@ -42,8 +51,13 @@ for entry in "${TARGETS[@]}"; do
     echo "SKIP  $top (sources not present yet)"
     continue
   fi
+
   echo "LINT  $top"
-  ( cd "$ROOT" && verilator --lint-only -Wall --top-module "$top" $files ) || STATUS=1
+  # shellcheck disable=SC2086
+  ( cd "$ROOT" && $VERILATOR --lint-only -Wall $flags --top-module "$top" $files ) || STATUS=1
 done
 
+if [ "$STATUS" -eq 0 ]; then
+  echo "lint: clean"
+fi
 exit $STATUS

@@ -15,10 +15,41 @@ from golden.mac_model import (
     sat_add,
 )
 
+# Legal signed operand ranges per mode, as (a_min, a_max, w_min, w_max).
+#
+# The arithmetic in gemm() is identical for every mode - a product-and-sum is
+# a product-and-sum regardless of how the hardware routes nibbles through its
+# adder tree (see mac_model.route/tree_sum for that routing). What *does*
+# differ per mode is how many bits of each operand the hardware actually
+# looks at: in W4A8 and W4A4 the PE only ever sees the low 4 bits of the
+# narrowed operand(s). Handing gemm() an 8-bit value in a 4-bit lane would
+# silently produce a "golden" answer the hardware can never reproduce, since
+# the RTL never receives the high bits. Validating the range turns that
+# mismatch into an immediate, loud failure instead of a downstream false
+# PASS/FAIL against unreachable hardware behaviour.
+MODE_RANGES = {
+    MODE_W8A8: (-128, 127, -128, 127),
+    MODE_W4A8: (-128, 127, -8, 7),
+    MODE_W4A4: (-8, 7, -8, 7),
+    3: (-128, 127, -128, 127),  # reserved encoding, treated as W8A8.
+}
+
 
 def tile_count(dim, P):
     """Number of P-wide tiles needed to cover `dim`, rounding up."""
     return int(math.ceil(dim / float(P)))
+
+
+def _check_range(mat, lo, hi, mode, operand_name):
+    """Raise ValueError naming the first out-of-range element found."""
+    it = np.nditer(mat, flags=["multi_index"])
+    for x in it:
+        v = int(x)
+        if v < lo or v > hi:
+            raise ValueError(
+                f"mode {mode}: {operand_name}{list(it.multi_index)} = {v} is "
+                f"outside the legal range [{lo}, {hi}] for this mode"
+            )
 
 
 def gemm(A, B, mode, mask=None):
@@ -27,9 +58,22 @@ def gemm(A, B, mode, mask=None):
     `mask[k] == 1` marks k as skippable. Skipping is only ever valid when the
     corresponding slice is genuinely zero, so a correct mask cannot change the
     result - which is exactly the property the hardware must preserve.
+
+    The summation itself does not depend on `mode`: a narrowed operand is
+    still just an integer, and sum(a[k] * b[k]) is sum(a[k] * b[k]) no matter
+    how the hardware's adder tree is wired to produce each product (see
+    MODE_RANGES above for why the *legal input range* is mode-dependent even
+    though the arithmetic is not).
     """
+    if mode not in MODE_RANGES:
+        raise ValueError(f"unknown mode: {mode}")
+    a_lo, a_hi, w_lo, w_hi = MODE_RANGES[mode]
+
     A = np.asarray(A, dtype=np.int64)
     B = np.asarray(B, dtype=np.int64)
+    _check_range(A, a_lo, a_hi, mode, "A")
+    _check_range(B, w_lo, w_hi, mode, "B")
+
     M, K = A.shape
     K2, N = B.shape
     assert K == K2, f"inner dimensions disagree: {K} vs {K2}"

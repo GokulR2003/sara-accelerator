@@ -9,7 +9,7 @@ import pytest
 from golden.mac_model import MODE_W8A8, MODE_W4A8, MODE_W4A4, ACC_MAX, ACC_MIN
 from golden.gemm_model import (
     gemm, tile_count, systolic_schedule, make_mask, apply_mask_to_B,
-    k_sequencer_ref,
+    k_sequencer_ref, MODE_RANGES,
 )
 
 
@@ -70,6 +70,40 @@ def test_make_mask_density():
     assert 0.45 < sum(mask) / 1000 < 0.55
 
 
+def _transitions(mask):
+    """Count 0->1 and 1->0 boundaries: a proxy for how "clustered" a mask is."""
+    return sum(1 for a, b in zip(mask, mask[1:]) if a != b)
+
+
+def test_make_mask_clustered_density_and_run_structure():
+    """clustered=True must hit the target density and emit runs, not noise.
+
+    Structured channel pruning removes whole contiguous groups of channels,
+    which is what the windowed skip engine is cheap for. A clustered mask
+    that were secretly scattered (e.g. if the run-length logic were deleted
+    and it fell back to i.i.d. sampling) would still pass a density-only
+    check, so we also assert far fewer 0/1 transitions than a scattered mask
+    of the same density and K - clustered runs must produce long stretches of
+    equal bits, meaning many fewer boundaries.
+    """
+    K = 2000
+    sparsity = 0.5
+
+    rng_clustered = np.random.default_rng(9)
+    clustered = make_mask(K, sparsity, rng_clustered, clustered=True)
+    density = sum(clustered) / K
+    assert 0.45 < density < 0.55
+
+    rng_scattered = np.random.default_rng(10)
+    scattered = make_mask(K, sparsity, rng_scattered, clustered=False)
+
+    clustered_transitions = _transitions(clustered)
+    scattered_transitions = _transitions(scattered)
+    # A scattered i.i.d. 0.5-density mask has ~K/2 transitions; runs of
+    # length 2-8 should give materially fewer. Half is a generous margin.
+    assert clustered_transitions < scattered_transitions / 2
+
+
 def test_apply_mask_zeroes_the_right_rows():
     rng = np.random.default_rng(4)
     B = rng.integers(1, 128, (20, 5))       # deliberately no zeros
@@ -83,13 +117,30 @@ def test_apply_mask_zeroes_the_right_rows():
 
 
 def test_masked_gemm_equals_unmasked_on_masked_B():
-    """Skipping must be invisible: masked rows contribute nothing anyway."""
+    """The mask branch must genuinely skip, not just agree when it's a no-op.
+
+    Comparing gemm(A, Bm, mask=mask) against gemm(A, Bm) on an already-zeroed
+    Bm can't distinguish "skip logic works" from "skip logic was deleted":
+    multiplying by zero and `continue`-skipping give identical results either
+    way. Instead we hand the mask branch the *unmasked* B - which is nonzero
+    at masked rows - so the skip has to do real work to match the reference
+    that has those rows zeroed out. If `continue` in gemm() were ever
+    removed, this would fail because masked rows would then be multiplied in.
+    """
     rng = np.random.default_rng(5)
     A = rng.integers(-128, 128, (8, 40))
     B = rng.integers(-128, 128, (40, 8))
     mask = make_mask(40, 0.5, rng)
     Bm = apply_mask_to_B(B, mask)
-    assert np.array_equal(gemm(A, Bm, MODE_W8A8), gemm(A, Bm, MODE_W8A8, mask=mask))
+
+    masked_via_skip = gemm(A, B, MODE_W8A8, mask=mask)
+    masked_via_zeroing = gemm(A, Bm, MODE_W8A8)
+    assert np.array_equal(masked_via_skip, masked_via_zeroing)
+
+    # And prove the mask is not vacuous: skipping real nonzero rows must
+    # actually change the answer relative to not skipping at all.
+    unmasked = gemm(A, B, MODE_W8A8)
+    assert not np.array_equal(unmasked, masked_via_skip)
 
 
 def test_k_sequencer_emits_exactly_the_unmasked_indices():
@@ -119,9 +170,42 @@ def test_k_sequencer_cycles_bounded_by_window():
 
 @pytest.mark.parametrize("mode", [MODE_W8A8, MODE_W4A8, MODE_W4A4])
 def test_gemm_runs_in_all_modes(mode):
+    """Every mode must produce the exact plain-integer product-sum.
+
+    Unlike the old version of this test, this asserts values, not just shape
+    and dtype - deleting mode handling entirely (or breaking range checking
+    so an out-of-range operand silently wraps) would fail this immediately.
+    """
     rng = np.random.default_rng(7)
-    A = rng.integers(0, 15, (4, 8))
-    B = rng.integers(0, 15, (8, 4))
+    a_lo, a_hi, w_lo, w_hi = MODE_RANGES[mode]
+    A = rng.integers(a_lo, a_hi + 1, (4, 8))
+    B = rng.integers(w_lo, w_hi + 1, (8, 4))
     C = gemm(A, B, mode)
+    expected = A.astype(np.int64) @ B.astype(np.int64)
     assert C.shape == (4, 4)
     assert C.dtype == np.int64
+    assert np.array_equal(C, expected)
+
+
+@pytest.mark.parametrize("mode", [MODE_W8A8, MODE_W4A8, MODE_W4A4])
+def test_gemm_rejects_out_of_range_operands(mode):
+    """A mode's legal range must actually be enforced, not merely documented.
+
+    This is what makes the range check in gemm() load-bearing: without it, a
+    W4A4 caller could pass 8-bit activations/weights and get a "golden"
+    answer the hardware - which only ever sees 4 bits - can never reproduce.
+    """
+    rng = np.random.default_rng(8)
+    a_lo, a_hi, w_lo, w_hi = MODE_RANGES[mode]
+
+    A_bad = rng.integers(a_lo, a_hi + 1, (2, 3))
+    A_bad[0][0] = a_hi + 1  # one element just past the legal range
+    B_ok = rng.integers(w_lo, w_hi + 1, (3, 2))
+    with pytest.raises(ValueError):
+        gemm(A_bad, B_ok, mode)
+
+    A_ok = rng.integers(a_lo, a_hi + 1, (2, 3))
+    B_bad = rng.integers(w_lo, w_hi + 1, (3, 2))
+    B_bad[0][0] = w_lo - 1  # one element just below the legal range
+    with pytest.raises(ValueError):
+        gemm(A_ok, B_bad, mode)

@@ -2571,8 +2571,12 @@ read_verilog rtl/array/array_top.v
 
 chparam -set USE_ICG 0 array_top
 
+# `synth` takes no -top here. Once chparam has specialised the module,
+# hierarchy renames it to a $paramod form, so a later `synth -top array_top`
+# fails with "Module 'array_top' not found". hierarchy has already set the
+# top, so plain `synth` is both correct and sufficient.
 hierarchy -check -top array_top
-synth -top array_top
+synth
 
 # A latch would mean a combinational always block misses an assignment path.
 select -assert-none t:$dlatch
@@ -2588,7 +2592,7 @@ stat
 export PATH="/c/oss-cad-suite/bin:/c/oss-cad-suite/lib:$PATH"
 for p in 2 4 8; do
   echo "=== P=$p ==="
-  yosys -p "read_verilog syn/sky130_fd_sc_hd__dlclkp_1.v rtl/primitives/mult_brick.v rtl/primitives/sat_add.v rtl/primitives/clock_gate.v rtl/mac/mac_precision.v rtl/pe/pe.v rtl/array/skew_buffer.v rtl/array/systolic_array.v rtl/array/k_sequencer.v rtl/array/array_controller.v rtl/array/array_top.v; chparam -set P $p -set USE_ICG 0 array_top; hierarchy -check -top array_top; synth -top array_top; select -assert-none t:\$dlatch; check -assert; stat" 2>&1 | grep -A3 "Number of cells"
+  yosys -p "read_verilog syn/sky130_fd_sc_hd__dlclkp_1.v rtl/primitives/mult_brick.v rtl/primitives/sat_add.v rtl/primitives/clock_gate.v rtl/mac/mac_precision.v rtl/pe/pe.v rtl/array/skew_buffer.v rtl/array/systolic_array.v rtl/array/k_sequencer.v rtl/array/array_controller.v rtl/array/array_top.v; chparam -set P $p -set USE_ICG 0 array_top; hierarchy -check -top array_top; synth; select -assert-none t:\$dlatch; check -assert; stat" 2>&1 | grep -A3 "Number of cells"
 done
 ```
 

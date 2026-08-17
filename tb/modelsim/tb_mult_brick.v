@@ -9,9 +9,11 @@
 
 `timescale 1ns/1ps
 
+`include "tb/vectors/vector_counts.vh"
+
 module tb_mult_brick;
 
-  localparam integer N = 1024;
+  localparam integer N = `N_MULT_BRICK;
 
   // {a[4], b[4], a_signed, b_signed, p[10]}
   reg [19:0] vec [0:N-1];

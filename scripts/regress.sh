@@ -1,19 +1,14 @@
 #!/usr/bin/env bash
-# Full regression: lint, golden model, and the RTL simulation suite.
-#
-# There is deliberately no Makefile. `make` is not present on Windows, and
-# cocotb's Python runner covers the same ground on every platform.
+# Full regression: lint, golden model, RTL simulation, functional coverage.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-# Prefer the project virtualenv when it exists, so a bare `bash
-# scripts/regress.sh` works without activating anything first.
 if [ -x "$ROOT/.venv/Scripts/python.exe" ]; then
-  PYTHON="$ROOT/.venv/Scripts/python.exe"      # Windows
+  PYTHON="$ROOT/.venv/Scripts/python.exe"
 elif [ -x "$ROOT/.venv/bin/python" ]; then
-  PYTHON="$ROOT/.venv/bin/python"              # Linux / macOS
+  PYTHON="$ROOT/.venv/bin/python"
 else
   PYTHON="python"
 fi
@@ -22,5 +17,18 @@ echo "=== Lint ==="
 bash "$ROOT/scripts/lint.sh"
 
 echo
-echo "=== Golden model + RTL regression ==="
-"$PYTHON" -m pytest -v "$@"
+echo "=== Golden model ==="
+"$PYTHON" -m pytest golden/ -q
+
+echo
+echo "=== RTL simulation ==="
+# Prefer ModelSim locally; fall back to Icarus, which is what CI uses.
+if [ -x "${MODELSIM_BIN:-/d/intelFPGA/18.1/modelsim_ase/win32aloem}/vsim.exe" ]; then
+  bash "$ROOT/scripts/msim.sh"
+else
+  bash "$ROOT/scripts/isim.sh"
+fi
+
+echo
+echo "=== Functional coverage ==="
+"$PYTHON" tb/vectors/coverage.py | tail -14

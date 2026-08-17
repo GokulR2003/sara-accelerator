@@ -10,9 +10,11 @@
 
 `timescale 1ns/1ps
 
+`include "tb/vectors/vector_counts.vh"
+
 module tb_sat_add;
 
-  localparam integer N     = 1298;
+  localparam integer N     = `N_SAT_ADD;
   localparam integer ACC_W = 24;
   localparam integer ADD_W = 18;
 

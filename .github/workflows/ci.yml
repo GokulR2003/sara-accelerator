@@ -26,13 +26,9 @@ jobs:
       - name: Test golden model
         run: python -m pytest golden/ -v
 
-  sim:
+  simulate:
     runs-on: ubuntu-latest
     needs: [lint, golden]
-    strategy:
-      fail-fast: false
-      matrix:
-        dut: [mult_brick, sat_add, mac_precision, pe, pe_equiv]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -41,5 +37,31 @@ jobs:
       - name: Install Icarus Verilog
         run: sudo apt-get update && sudo apt-get install -y iverilog
       - run: pip install -r requirements.txt
-      - name: Simulate ${{ matrix.dut }}
-        run: python -m pytest tb/cocotb/test_runner.py -v -k "${{ matrix.dut }}"
+      - name: Run the full RTL regression
+        run: bash scripts/isim.sh
+
+  coverage:
+    runs-on: ubuntu-latest
+    needs: [golden]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Generate vectors
+        run: python tb/vectors/gen_vectors.py
+      - name: Measure functional coverage
+        run: python tb/vectors/coverage.py
+
+  synthesis:
+    runs-on: ubuntu-latest
+    needs: [lint]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Yosys
+        run: sudo apt-get update && sudo apt-get install -y yosys
+      - name: Synthesis smoke-test
+        run: |
+          yosys syn/yosys/synth_sky130.ys | tee synth.log
+          grep -q "Executing CHECK pass" synth.log

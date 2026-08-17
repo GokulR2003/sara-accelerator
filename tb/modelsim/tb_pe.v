@@ -15,10 +15,12 @@
 
 `timescale 1ns/1ps
 
+`include "tb/vectors/vector_counts.vh"
+
 module tb_pe;
 
-  localparam integer N_W8A8   = 65536;
-  localparam integer N_STREAM = 3617;
+  localparam integer N_W8A8   = `N_MAC_W8A8;
+  localparam integer N_STREAM = `N_MAC_STREAM;
   localparam integer ACC_W    = 24;
   localparam integer PE_LAT   = 3;
 

@@ -19,9 +19,11 @@
 
 `timescale 1ns/1ps
 
+`include "tb/vectors/vector_counts.vh"
+
 module tb_mac_stream;
 
-  localparam integer N     = 3617;
+  localparam integer N     = `N_MAC_STREAM;
   localparam integer ACC_W = 24;
 
   // {mode[2], first, a_in[16], w_in[16], expected[24], ovf}

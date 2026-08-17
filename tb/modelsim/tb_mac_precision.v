@@ -13,11 +13,13 @@
 
 `timescale 1ns/1ps
 
+`include "tb/vectors/vector_counts.vh"
+
 module tb_mac_precision;
 
-  localparam integer N_W8A8 = 65536;
-  localparam integer N_W4A8 = 7096;
-  localparam integer N_W4A4 = 4256;
+  localparam integer N_W8A8 = `N_MAC_W8A8;
+  localparam integer N_W4A8 = `N_MAC_W4A8;
+  localparam integer N_W4A4 = `N_MAC_W4A4;
 
   localparam integer ACC_W = 24;
 

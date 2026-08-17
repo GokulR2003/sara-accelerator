@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Shared source lists for every simulator front-end.
+#
+# Sourced by scripts/msim.sh (ModelSim, local Windows loop) and
+# scripts/isim.sh (Icarus, CI on Linux). Defining them once means the two
+# paths cannot drift apart and start testing different things.
+
+PRIMS="rtl/primitives/mult_brick.v rtl/primitives/sat_add.v rtl/primitives/clock_gate.v"
+MACSRC="$PRIMS rtl/mac/mac_precision.v"
+PESRC="$MACSRC rtl/pe/pe.v"
+
+declare -A SOURCES=(
+  [mult_brick]="rtl/primitives/mult_brick.v tb/modelsim/tb_mult_brick.v"
+  [sat_add]="rtl/primitives/sat_add.v tb/modelsim/tb_sat_add.v"
+  [mac_precision]="$MACSRC tb/modelsim/tb_mac_precision.v"
+  [mac_stream]="$MACSRC tb/modelsim/tb_mac_stream.v"
+  [pe]="$PESRC tb/modelsim/tb_pe.v"
+  [pe_equiv]="$PESRC tb/rtl/pe_equiv_harness.v tb/modelsim/tb_pe_equiv.v"
+)
+
+ORDER=(mult_brick sat_add mac_precision mac_stream pe pe_equiv)
+
+# Vectors are generated artifacts, not committed. Regenerate on demand so a
+# fresh clone runs the regression with one command. Generation is
+# deterministic - fixed seeds - so the same vectors come back every time.
+ensure_vectors() {
+  local root="$1"
+  [ -f "$root/tb/vectors/vector_counts.vh" ] && return 0
+
+  echo "=== generating vectors ==="
+  if [ -x "$root/.venv/Scripts/python.exe" ]; then
+    "$root/.venv/Scripts/python.exe" "$root/tb/vectors/gen_vectors.py"
+  elif [ -x "$root/.venv/bin/python" ]; then
+    "$root/.venv/bin/python" "$root/tb/vectors/gen_vectors.py"
+  else
+    python "$root/tb/vectors/gen_vectors.py"
+  fi
+  echo
+}

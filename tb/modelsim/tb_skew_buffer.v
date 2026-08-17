@@ -39,19 +39,13 @@ module tb_skew_buffer;
       history[t] = t[W-1:0] + 16'h1000;   // never zero, so reset value differs
       for (lane = 0; lane < P; lane = lane + 1)
         din[lane*W +: W] = history[t];
-      @(negedge clk);
+      #1; // let lane 0's combinational path settle before sampling
 
       for (lane = 0; lane < P; lane = lane + 1) begin
         if (t >= lane) begin
-          // Lane 0 is combinational: dout tracks din with zero delay, so the
-          // value checked here is whatever was just driven this iteration.
-          // Lane i>=1 is a chain of i registers. din is set immediately after
-          // the previous negedge, so the single @(negedge clk) below carries
-          // it across exactly one posedge before this check runs - meaning
-          // one stage of the chain is already "spent" reaching visibility by
-          // the time we look. A chain of i registers therefore surfaces the
-          // value from i-1 iterations back, not i, at this sampling point.
-          expected = (lane == 0) ? history[t] : history[t - lane + 1];
+          // Sample before the next posedge: sampling after it would let a
+          // one-deep lane look identical to a plain passthrough.
+          expected = history[t - lane];
           checked  = checked + 1;
           if (dout[lane*W +: W] !== expected) begin
             errors = errors + 1;
@@ -61,6 +55,8 @@ module tb_skew_buffer;
           end
         end
       end
+
+      @(negedge clk);
     end
 
     $display("RESULT tb_skew_buffer: checked=%0d errors=%0d", checked, errors);

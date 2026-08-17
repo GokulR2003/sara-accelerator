@@ -448,11 +448,19 @@ module tb_skew_buffer;
 
     // Drive every lane with the same recognisable value each cycle, then
     // check lane i emerges i cycles late.
+    //
+    // Sample BEFORE advancing to the next negedge. No posedge has occurred
+    // since din was driven, so the registers still hold what earlier edges
+    // loaded and dout[lane] == history[t - lane] uniformly, with no special
+    // case for lane 0. Sampling after the edge instead would make lane 0 and
+    // lane 1 expect the same value, and the test could no longer tell a
+    // one-register lane from a passthrough - which is the exact bug this
+    // module must not have.
     for (t = 0; t < 64; t = t + 1) begin
       history[t] = t[W-1:0] + 16'h1000;   // never zero, so reset value differs
       for (lane = 0; lane < P; lane = lane + 1)
         din[lane*W +: W] = history[t];
-      @(negedge clk);
+      #1;                                 // let lane 0's combinational path settle
 
       for (lane = 0; lane < P; lane = lane + 1) begin
         if (t >= lane) begin

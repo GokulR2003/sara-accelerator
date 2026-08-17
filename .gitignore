@@ -60,3 +60,6 @@ modelsim.ini
 *.mpf
 *.cr.mti
 work/
+
+# Subagent-driven-development scratch
+.superpowers/

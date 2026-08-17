@@ -42,7 +42,14 @@ module pe #(
   output wire [ACC_W-1:0] acc_to_below,
 
   output wire [3:0]       brick_active,
-  output wire             acc_ovf
+  output wire             acc_ovf,
+
+  // Control propagates rightward alongside A. Each PE needs valid and
+  // acc_clr aligned with its own operands at t = k+i+j, and because A and B
+  // are aligned by construction, one control stream following A is enough -
+  // B needs none of its own.
+  output wire             valid_out,
+  output wire             acc_clr_out
 );
 
   // ---------------------------------------------------------------------
@@ -70,6 +77,8 @@ module pe #(
 
   assign a_out = a_q;
   assign w_out = w_q;
+  assign valid_out   = valid_q;
+  assign acc_clr_out = acc_clr_q;
 
   // ---------------------------------------------------------------------
   // MAC. The shift chain drives acc_load, so the accumulator stays inside

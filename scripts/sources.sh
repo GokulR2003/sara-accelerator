@@ -17,9 +17,10 @@ declare -A SOURCES=(
   [pe]="$PESRC tb/modelsim/tb_pe.v"
   [pe_equiv]="$PESRC tb/rtl/pe_equiv_harness.v tb/modelsim/tb_pe_equiv.v"
   [skew_buffer]="rtl/array/skew_buffer.v tb/modelsim/tb_skew_buffer.v"
+  [array]="rtl/primitives/mult_brick.v rtl/primitives/sat_add.v rtl/primitives/clock_gate.v rtl/mac/mac_precision.v rtl/pe/pe.v rtl/array/skew_buffer.v rtl/array/systolic_array.v tb/modelsim/tb_array.v"
 )
 
-ORDER=(mult_brick sat_add mac_precision mac_stream pe pe_equiv skew_buffer)
+ORDER=(mult_brick sat_add mac_precision mac_stream pe pe_equiv skew_buffer array)
 
 # Vectors are generated artifacts, not committed. Regenerate on demand so a
 # fresh clone runs the regression with one command. Generation is

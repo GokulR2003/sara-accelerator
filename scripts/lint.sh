@@ -51,6 +51,12 @@ TARGETS=(
   "skew_buffer|-GP=2 -GW=1|rtl/array/skew_buffer.v"
   "skew_buffer|-GP=4 -GW=1|rtl/array/skew_buffer.v"
   "skew_buffer|-GP=8 -GW=1|rtl/array/skew_buffer.v"
+  # systolic_array must elaborate at multiple mesh sizes: P=2 exercises the
+  # minimal skew network, P=8 the largest generate expansion - a generate bug
+  # at an extreme will not show at the default P=4.
+  "systolic_array|-GUSE_ICG=0 -GP=2|$ICG rtl/primitives/mult_brick.v rtl/primitives/sat_add.v rtl/primitives/clock_gate.v rtl/mac/mac_precision.v rtl/pe/pe.v rtl/array/skew_buffer.v rtl/array/systolic_array.v"
+  "systolic_array|-GUSE_ICG=0 -GP=4|$ICG rtl/primitives/mult_brick.v rtl/primitives/sat_add.v rtl/primitives/clock_gate.v rtl/mac/mac_precision.v rtl/pe/pe.v rtl/array/skew_buffer.v rtl/array/systolic_array.v"
+  "systolic_array|-GUSE_ICG=0 -GP=8|$ICG rtl/primitives/mult_brick.v rtl/primitives/sat_add.v rtl/primitives/clock_gate.v rtl/mac/mac_precision.v rtl/pe/pe.v rtl/array/skew_buffer.v rtl/array/systolic_array.v"
 )
 
 for entry in "${TARGETS[@]}"; do

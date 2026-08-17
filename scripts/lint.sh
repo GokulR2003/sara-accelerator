@@ -30,12 +30,19 @@ fi
 #
 # USE_ICG=0 wherever clock_gate is reachable: USE_ICG=1 instantiates the SKY130
 # cell, which is not available to a lint-only run.
+#
+# The ICG blackbox is supplied to every target that reaches clock_gate.
+# Verilator resolves module references before evaluating the generate
+# condition, and versions differ in how strictly they enforce it, so the stub
+# goes in unconditionally rather than relying on the branch being untaken.
+ICG="syn/sky130_fd_sc_hd__dlclkp_1.v"
+
 TARGETS=(
   "mult_brick||rtl/primitives/mult_brick.v"
   "sat_add||rtl/primitives/sat_add.v"
-  "clock_gate|-GUSE_ICG=0|rtl/primitives/clock_gate.v"
-  "mac_precision|-GUSE_ICG=0|rtl/primitives/mult_brick.v rtl/primitives/sat_add.v rtl/primitives/clock_gate.v rtl/mac/mac_precision.v"
-  "pe|-GUSE_ICG=0|rtl/primitives/mult_brick.v rtl/primitives/sat_add.v rtl/primitives/clock_gate.v rtl/mac/mac_precision.v rtl/pe/pe.v"
+  "clock_gate|-GUSE_ICG=0|$ICG rtl/primitives/clock_gate.v"
+  "mac_precision|-GUSE_ICG=0|$ICG rtl/primitives/mult_brick.v rtl/primitives/sat_add.v rtl/primitives/clock_gate.v rtl/mac/mac_precision.v"
+  "pe|-GUSE_ICG=0|$ICG rtl/primitives/mult_brick.v rtl/primitives/sat_add.v rtl/primitives/clock_gate.v rtl/mac/mac_precision.v rtl/pe/pe.v"
 )
 
 for entry in "${TARGETS[@]}"; do

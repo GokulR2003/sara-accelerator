@@ -10,7 +10,7 @@
 
 # The ICG cell must be resolvable because Yosys elaborates clock_gate under
 # its default USE_ICG=1 even though this smoke-test builds USE_ICG=0.
-read_verilog syn/yosys/sky130_icg_blackbox.v
+read_verilog syn/sky130_fd_sc_hd__dlclkp_1.v
 
 read_verilog rtl/primitives/mult_brick.v
 read_verilog rtl/primitives/sat_add.v
